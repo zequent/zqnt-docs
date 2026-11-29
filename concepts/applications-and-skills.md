@@ -46,12 +46,73 @@ Every execution has a priority: a manual run from the Admin Console or the SDK i
 
 An Application that pins no asset, declares no theatre and gets no asset from any policy fails with an error that names each asset and why it was not used (for example "busy with priority-75 work (this run: 50)", "offline (no telemetry in the last minute)" or "Battery 15% below minimum 20%"). When no policy matches at all, the error says how many policies are active and what kept them out. The platform seeds an **Any Available Asset Fallback** policy (global, most battery, available and at least 20% battery, priority 10) so a run is not left without a policy. A Skill that needs a specific drone can still declare its scope in the editor.
 
+## Several assets in one run (asset roles)
+
+An Application can command a group of assets in one run, for example three drones that take off, turn and come back together. Declare an **asset role** on the Application and bind nodes to it:
+
+- **Asset role**: an id (`drones`), a name, how many assets it wants (`count`) and optionally a minimum (`minCount`) the run still starts with when not all are free. Optional required capabilities limit which assets qualify; by default an asset must offer every command the role's nodes send.
+- **Node binding**: a node bound to a role runs once per asset of the role, each on its own asset. A bound Skill node runs the whole composed Skill once per asset. A node of no role runs once, on the run's own asset (the first asset of the first role).
+
+When the run starts, the platform selects and reserves every asset of every role up front, with the usual selection (scope, site, policies, priority). If a role cannot get its minimum, the run is refused before anything moves, with the role, how many were needed and why the other assets were left out. A run with asset roles does not wait in the queue for assets. All reserved assets count as busy until the run ends.
+
+**Joined steps.** Edges between nodes of one role are followed per asset, so each drone flies its own chain. To make all drones reach a step before the next one starts, lead the role's nodes into a **Join Gateway** in `ALL` mode: it releases the next step only when every asset is there. A step of no role that follows role nodes must be reached through a Join Gateway, and two different roles meet at a Join Gateway before one waits for the other; saving an Application with other edges is refused.
+
+**When one asset fails.** A failure that a node's own FAILURE or TIMEOUT edge handles stays with that asset. Otherwise the Application's member failure policy decides:
+
+- **Others return home** (default, `MEMBER_FAILURE_RETURN_ALL`): the run fails with the failed asset's reason and every asset of the run is sent home, around the no-fly zones.
+- **Others go on** (`MEMBER_FAILURE_CONTINUE`): the failed asset is sent home and skips its remaining steps; the Join Gateways wait only for the assets still flying. The run fails once every asset of a role has failed.
+
+**Mappings.** Inside an asset's chain, `$.nodes.<id>.output.<field>` of a node of the same role is that asset's own output. From anywhere, `$.nodes.<id>#<n>.output.<field>` reads the output of asset `n` of the role (1-based), and `$.execution.assetSn` is the asset the step runs on.
+
+**Watching and stopping.** The run shows one row per asset with its state, progress and current step. **Abort all** (the run's return home) ends the run and sends every asset home. One schedule or event trigger starts the whole group; no trigger per drone is needed.
+
+Example: a red-team swarm attack with three drones.
+
+```json
+{
+  "id": "red-team-swarm-east",
+  "name": "Red team swarm east",
+  "assetRoles": [{ "id": "drones", "name": "Drones", "count": 3, "minCount": 2 }],
+  "memberFailure": "MEMBER_FAILURE_RETURN_ALL",
+  "skills": [{
+    "id": "attack",
+    "graph": {
+      "startNodeId": "takeoff",
+      "nodes": [
+        { "id": "takeoff", "type": "EXECUTION_NODE_TYPE_COMMAND", "assetRole": "drones",
+          "command": { "commandId": "flight.takeoff" } },
+        { "id": "all-up", "type": "EXECUTION_NODE_TYPE_JOIN_GATEWAY",
+          "gateway": { "joinMode": "EXECUTION_JOIN_MODE_ALL" } },
+        { "id": "approach", "type": "EXECUTION_NODE_TYPE_COMMAND", "assetRole": "drones",
+          "command": { "commandId": "navigation.go_to",
+                       "parameterMapping": { "latitude": "$.input.latitude", "longitude": "$.input.longitude" } } },
+        { "id": "all-there", "type": "EXECUTION_NODE_TYPE_JOIN_GATEWAY",
+          "gateway": { "joinMode": "EXECUTION_JOIN_MODE_ALL" } },
+        { "id": "turn-back", "type": "EXECUTION_NODE_TYPE_COMMAND", "assetRole": "drones",
+          "command": { "commandId": "flight.return_to_home" } },
+        { "id": "all-home", "type": "EXECUTION_NODE_TYPE_JOIN_GATEWAY",
+          "gateway": { "joinMode": "EXECUTION_JOIN_MODE_ALL" } }
+      ],
+      "edges": [
+        { "id": "e1", "sourceNodeId": "takeoff", "targetNodeId": "all-up", "type": "EXECUTION_EDGE_TYPE_SUCCESS" },
+        { "id": "e2", "sourceNodeId": "all-up", "targetNodeId": "approach" },
+        { "id": "e3", "sourceNodeId": "approach", "targetNodeId": "all-there", "type": "EXECUTION_EDGE_TYPE_SUCCESS" },
+        { "id": "e4", "sourceNodeId": "all-there", "targetNodeId": "turn-back" },
+        { "id": "e5", "sourceNodeId": "turn-back", "targetNodeId": "all-home", "type": "EXECUTION_EDGE_TYPE_SUCCESS" }
+      ]
+    }
+  }]
+}
+```
+
+The three drones take off, wait until all are up, fly to the target together and turn back once all have arrived. One schedule for `attack` runs the whole swarm. In the run, the steps appear per drone as `takeoff#1` to `takeoff#3`.
+
 ## Scheduled triggers
 
 A **scheduled trigger** starts an Application's Skill at set times. Schedules are managed in the Admin Console (the Triggers tab of the Application or Skill editor, and the Operate → Scheduler calendar).
 
 - **One-time or recurring.** A one-time trigger fires once at a date and time. A recurring trigger fires hourly, daily, on chosen weekdays, or on a day of the month, between a start and an end date, both inclusive. Times are in the trigger's own time zone. Trigger names are unique per Application.
-- **Asset.** Pick an asset, or leave it to the platform: the run then follows [Which asset an execution runs on](#which-asset-an-execution-runs-on) at firing time. A single raw command still needs an asset.
+- **Asset.** Pick an asset, or leave it to the platform: the run then follows [Which asset an execution runs on](#which-asset-an-execution-runs-on) at firing time. For an Application with [asset roles](#several-assets-in-one-run-asset-roles) one trigger starts the whole group; a picked asset becomes the first asset of the first role. A single raw command still needs an asset.
 - **Organization.** A trigger belongs to an organization and only that organization sees it. An organization admin's trigger is always their own organization's; a system admin may choose one.
 - **Inputs.** A trigger must supply every input its Skill needs. Saving one that does not is refused, naming the missing inputs.
 - **Every firing is recorded** on the trigger: `STARTED` with the execution it created, `SKIPPED` (no asset could take the run, or the Application is paused) or `FAILED`, each with the reason. A firing missed while the platform was not running is recorded as skipped, and it is never run late.
