@@ -19,7 +19,8 @@ how to change them for one organization or one site.
   what they are sent has already been checked.
 
 This applies wherever the command comes from: a Skill node, a node of a composed Skill, a scheduled or
-triggered run, or a command sent directly from Remote Control.
+triggered run, a command sent directly from Remote Control, a command the assistant sends, and every
+drone of a run that commands several.
 
 With preflight switched on (`preflight.enabled`), a run is also checked before it starts: it fails its
 preflight step when the takeoff point or a known target lies inside an active `HARD_BLOCK` zone. See
@@ -37,13 +38,45 @@ because refusing it would leave the aircraft where it is.
 | Enforcement | `HARD_BLOCK`, `REQUIRE_APPROVAL` or `ADVISORY`. The console shows them as **Block**, **Approval** and **Advisory**. A new zone is `HARD_BLOCK`. |
 | Active | Inactive zones are kept but ignored, by the platform and by the console's proximity alarm. The map draws them grey, marked **(not enforced)**. A new zone is active. |
 | Altitude band | Optional lower and upper edge in metres above the takeoff point (**From height (m)** and **Up to height (m)** in the console). Blank means from the ground, or no ceiling. |
+| Time window | Optional. When set, the zone is enforced only at those times, for example weeknights 22:00-06:00. Blank means around the clock. See [Time windows](#time-windows). |
 
 All of these are set in the console, in the zone list under **Plan** in Remote Control. Through the Admin
 Console API they are `PUT /api/admin-console/no-fly-zones/{id}` with `enforcement`, `active`,
-`minAltitudeMeters` and `maxAltitudeMeters`.
+`minAltitudeMeters`, `maxAltitudeMeters` and `schedule`.
 
 A zone's altitude band only exempts a flight whose heights are all known to lie outside the band. When
 a height is unknown, the zone applies.
+
+### Time windows
+
+A zone can be limited to set times: "no drone at the north fence after 22:00". A time window has
+
+- **days**: the days it opens on, Monday to Sunday. None means every day.
+- **from** and **to**: local times, `HH:MM`. A window whose end is at or before its start runs past
+  midnight into the next day; 22:00-06:00 on Monday is Monday night into Tuesday morning. Equal times
+  mean 24 hours.
+
+A zone can have several windows. They are all read in one time zone (for example `Europe/Berlin`),
+the zone's own, so a window keeps its local times across daylight saving changes. The console
+suggests the browser's time zone.
+
+Inside a window the zone is enforced exactly like a zone without one, at its enforcement level; outside
+all windows it is ignored. The console's zone list and map show whether a zone is in force now and when
+that changes.
+
+A flight is checked when each leg is sent. So that a flight sent just before a window opens does not
+arrive inside the zone after it has opened, a zone counts from **30 minutes before** its window opens
+(the service setting `ZQNT_NFZ_SCHEDULE_LEAD`, an ISO-8601 duration such as `PT30M`). A run with
+several legs meets the window again at its next leg. A leg that is already flying when the window opens
+is not stopped.
+
+When a flight is refused, the reason names the zone with its window, for example
+"The destination lies inside no-fly zone 'North fence (Mon-Fri 22:00-06:00 Europe/Berlin)'".
+
+Through the API, `schedule` is `{"timeZone": "Europe/Berlin", "windows": [{"days": ["MONDAY", "FRIDAY"],
+"start": "22:00", "end": "06:00"}]}`. Leaving `schedule` out of a save keeps the zone's current one;
+`{"timeZone": "", "windows": []}` switches the zone back to around the clock. Reads also carry
+`inForce` and `nextChangeAt`.
 
 ### Enforcement levels
 
