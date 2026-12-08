@@ -251,7 +251,8 @@ Some things hold for every rule, whatever it says:
 - Offline assets are never chosen, and neither are assets that report no battery level or no position.
 - Assets of another organization are never chosen.
 - Free assets come before busy ones. A busy asset is only taken over by a run of strictly higher
-  priority, and the run that held it is cancelled.
+  priority, and only from a run that has not started yet or only waits at an approval or decision;
+  a run flying a step keeps its asset (see Applications and Skills, priorities).
 - When the run belongs to a site, that site's own assets are asked first.
 
 ### What a rule says

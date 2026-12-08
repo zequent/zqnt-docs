@@ -82,12 +82,17 @@ object of params — no typed method per command. These pages describe preview b
 | Bring LoRaWAN sensors from your own network server (ChirpStack) in as assets — door, motion, fence, temperature, level, GPS trackers — and let their alarms start Applications (3.0) | [Connecting an on-prem LoRaWAN network server](integrations/lorawan-3.0.md) |
 | Share one picture with TAK users (ATAK, WinTAK, iTAK): their positions, marks, emergencies and GeoChat in Zequent, your drones, detections and alerts in TAK (3.0) | [Connecting a TAK Server](integrations/tak-3.0.md) |
 | Decide which commands wait for a person's approval — per risk level and per operator, AI agent and automation, as system default, per organization and per site; hard guards, loosening safeguards (3.0) | [Approval rules](concepts/approval-rules-3.0.md) |
+| How alarms live: one alarm per detected target across its sensors and sites, automatic expiry once the target is gone, bounded retries of a failed automatic reaction, the inbox cap (3.0) | [Alarm lifecycle](concepts/alarms-3.0.md) |
 | Keep the platform's secrets in OpenBao, sign people in through Keycloak, rotate keys, back up, connect an organization's Microsoft Entra ID (3.0) | [Secrets and sign-in](admin/secrets-and-sign-in.md) |
 | Start an Application from an OPC UA, HTTP or Kafka signal, ask the outside world from a run (weather before takeoff), react to OPC UA value changes (3.0) | [Bridges, triggers and steps](integrations/integration-hub-bridges-3.0.md) |
+| Let a dedicated model do one AI task, such as a small local model for reaction reviews, with the organization's model as fallback; add a local model (vLLM) to the catalog; free review models and the monthly review budget (3.0) | [AI models per task](admin/ai-task-models-3.0.md) |
 | Let people attach files to the AI assistant's chat, and set up assistant profiles with your own instructions (3.0) | [AI assistant: files and profiles](admin/ai-assistant-3.0.md) |
 | Size an installation: what one admin-console replica handles, service level objectives, when to add replicas, CPU and memory per service, Postgres and Redis connections (3.0, first measurements) | [Sizing and capacity](admin/sizing-and-capacity.md) |
+| Encrypt the traffic inside an installation: mutual TLS between the core services, TLS from the ingresses, the internal CA, switching it on with Helm or Compose, your own CA (3.0) | [Securing an installation](admin/securing-an-installation.md) |
 | Connect a site's devices as Edge Nodes: enroll with a one-time code, QR code or provisioning file, check they are online, bind assets, suspend, revoke, report a lost device (preview) | [Enrolling and managing Edge Nodes](admin/edge-nodes.md) |
 | Build an adapter on the 3.0 Edge SDK: command registry, v3 commands and events, telemetry catalog, conformance kit | [Java](edge-sdk/edge-sdk-adapter-3.0.md) · [Python](edge-sdk/edge-sdk-python-adapter-3.0.md) · [Go](edge-sdk/edge-sdk-go-adapter-3.0.md) |
+| Run versioned vision models on the AI adapter: a model catalog distributed from object storage, one command per task (licence plates, drones), a second model that reads what the first found, a GPU budget that refuses or queues, many cameras on one GPU (3.0) | [Vision models](edge-sdk/edge-sdk-ai-adapter-deployment.md#vision-models-30) |
+| Report what a model read about a detection (plate text, drone type) from your own adapter | [Detection attributes](edge-sdk/edge-sdk-python-adapter-3.0.md#detection-attributes) |
 
 ## Platform Service Images
 
