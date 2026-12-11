@@ -139,6 +139,21 @@ An **Event Trigger** starts an Application's Skill when something happens, witho
 
 Leave the asset blank on a trigger to watch any registered asset. A trigger does not need an asset to fire: with none, the execution follows [Which asset an execution runs on](#which-asset-an-execution-runs-on), so an alarm can start a Skill without naming a drone in advance.
 
+**What a webhook answers (3.0).** The caller can tell from the status whether its alarm started something:
+
+| Status | Meaning | Retry? |
+| --- | --- | --- |
+| `204` | A run was started, or nothing was started on purpose: the event is older than the trigger's maximum event age, or its position lies outside the trigger's site. | No |
+| `400` | The body is not a JSON object. | After fixing the call |
+| `404` | No switched-on trigger has this token. | No |
+| `429` | The trigger is cooling down after its last firing (its cooldown, 300 s by default). | Later, if the event still matters |
+| `422` | The trigger fired, but its Application could not be started: the platform refused the run (not permitted, the Application is missing, or its inputs are invalid). The answer does not say why; the alarm does. | Not until the cause is fixed |
+| `503` | The trigger fired, but the platform could not be asked to start the run right now. | Yes, with a delay |
+
+On `422` and `503` the organization also gets a **"no run started"** [alarm](alarms-3.0.md) naming the trigger and the reason, so an alarm that started nothing does not go unnoticed. Examples for each answer, in curl, Java, Python and Go, are in the [API reference](https://docs.zequent.com/reference/event-triggers).
+
+**Who may change triggers (3.0).** Triggers and schedules are limited to the sites a person's rights cover: `triggers:read`, `triggers:edit` and `triggers:enable` held for a site cover the triggers of that site and of its assets; a trigger for every site, or a webhook without a site, needs the right organization-wide. Switching a trigger or schedule on or off needs only `triggers:enable`. See [Roles and site rights](../admin/roles-and-rights-3.0.md).
+
 **Late alarms.** A trigger can have a **maximum event age** (in the console: "Ignore events older than"). An event that happened longer ago than that starts nothing, for example an alarm that was held back while a connection was down and arrives all at once afterwards. The platform notes the skip with its reason. The age is measured from when the event happened: for a detection or a telemetry reading the time the asset reported, for a webhook call or a bridge message an `occurredAt` field in ISO 8601 (for example `"occurredAt": "2026-11-01T14:05:00Z"`). A call or message without `occurredAt` counts as happening when it arrives. Without a maximum event age, every event starts a run as before.
 
 ## Running a Skill from your application
@@ -244,7 +259,11 @@ On an execution's page, **Live View** shows the asset on a map and marks the ste
 
 ### Approvals
 
-A Human Approval node parks the execution. The status stays `RUNNING`, and the platform publishes a `BLOCKED` event. Who may decide depends on the node's **approval group**. Without a group, any signed-in user can approve or reject. With a group, only users who hold a role of that exact name, or a system admin, can decide; the platform refuses anyone else, and the console shows them **Waiting for approval by `<group>`** instead of the buttons. The group is matched against the platform roles (`org-admin`, `operator`, `approver`, `viewer`), exactly and without the usual role ladder: a group of `approver` lets approvers decide, not org-admins. Any other name means only a system admin can decide. Decide from the toast (it stays until someone decides), the header's "Approval needed" indicator, or the execution page; the toast closes everywhere once one person has decided. If the node has a timeout and nobody answers, it follows its `TIMEOUT` edges, or its failure edges when it has none. A failed node whose failure branch ran to completion no longer marks the whole execution failed.
+A Human Approval node parks the execution. The status stays `RUNNING`, and the platform publishes a `BLOCKED` event.
+
+**On 3.0** approvals are decided by a signed-in person only; a client credential, an automation account or the AI assistant on its own is refused. An approval that names **roles** (set in the [approval rules](approval-rules-3.0.md)) or an approval group is decided by holders of one of them, organization-wide or for the run's site; any other approval by a holder of `executions:approve` there or of a built-in role. A **decision** in an incident, an approval that offers choices, needs `executions:approve` or `alarms:handle` at the run's site. Where the requester may not approve, the person who started the run can only reject. See [Roles and site rights](../admin/roles-and-rights-3.0.md).
+
+**On 2.0** who may decide depends on the node's **approval group**. Without a group, any signed-in user can approve or reject. With a group, only users who hold a role of that exact name, or a system admin, can decide; the platform refuses anyone else, and the console shows them **Waiting for approval by `<group>`** instead of the buttons. The group is matched against the platform roles (`org-admin`, `operator`, `approver`, `viewer`), exactly and without the usual role ladder: a group of `approver` lets approvers decide, not org-admins. Any other name means only a system admin can decide. Decide from the toast (it stays until someone decides), the header's "Approval needed" indicator, or the execution page; the toast closes everywhere once one person has decided. If the node has a timeout and nobody answers, it follows its `TIMEOUT` edges, or its failure edges when it has none. A failed node whose failure branch ran to completion no longer marks the whole execution failed.
 
 ## Simulating an Application (3.0 preview)
 
