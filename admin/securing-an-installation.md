@@ -1,7 +1,4 @@
-# Securing an installation: encrypting the traffic inside it (3.0, preview)
-
-> **Preview.** Zequent **3.0** is not released yet; this page describes the preview builds and may
-> still change.
+# Securing an installation: encrypting the traffic inside it
 
 Everything that reaches an installation from outside is encrypted at its edge: the console and the
 API behind the ingress or reverse proxy, the client SDKs' gRPC endpoint, Edge Nodes' link. Inside
@@ -18,6 +15,7 @@ neither read nor tamper with telemetry, commands or service tokens.
 - [The final step: refusing plaintext](#the-final-step-refusing-plaintext)
 - [Bringing your own CA](#bringing-your-own-ca)
 - [Checking that it works](#checking-that-it-works)
+- [What it costs](#what-it-costs)
 - [What is not covered yet](#what-is-not-covered-yet)
 
 ## What internal TLS covers
@@ -34,6 +32,9 @@ neither read nor tamper with telemetry, commands or service tokens.
 | Edge adapters, simulator, Integration Hub → Redis / PostgreSQL | password, plaintext | TLS to the store's certificate, then the password |
 | Edge workloads → admin-console's key set (HTTP) | plaintext | HTTPS to admin-console's certificate |
 | Console (server side) → admin-console API, media server auth hook → admin-console | plaintext inside the cluster | HTTPS to admin-console's certificate |
+| AI assistant (agent service) → admin-console (gRPC, key set) | agent credential per call, plaintext | TLS to admin-console's certificate, then the agent credential |
+| admin-console, mission-autonomy → AI assistant (chat turns, AI nodes) | service token per call, plaintext | TLS to the agent service's own certificate, then the service token |
+| Keycloak → its database (`keycloak-postgres`) | password, plaintext | TLS to the database's certificate (`sslmode=verify-full`), then the password |
 | Core services → edge adapters (commands) | signed service token per call, plaintext | unchanged (not covered yet) |
 
 Every core service keeps its plaintext port for the health probes and, until the
@@ -42,7 +43,8 @@ Every core service keeps its plaintext port for the health probes and, until the
 ## How it works
 
 One **internal certificate authority (CA)** per installation issues a certificate to every core
-service (connector, live-data, remote-control, mission-autonomy, admin-console, edge-link). The
+service (connector, live-data, remote-control, mission-autonomy, admin-console, edge-link) and to
+the agent service, which runs the AI assistant. The
 certificate names the service as its callers reach it (`connector-service`,
 `connector-service.<namespace>.svc`, …) and is good for server and client authentication.
 
@@ -62,7 +64,9 @@ not bound to a certificate; their calls need TLS, not a client certificate.
 ## PostgreSQL and Redis
 
 The same CA issues a server certificate to the installation's PostgreSQL and Redis, named as the
-services reach them (`postgres-v2`, `redis-v2`; `postgres`, `redis` on Compose). With
+services reach them (`postgres-v2`, `redis-v2`; `postgres`, `redis` on Compose), and on Helm to
+Keycloak's own PostgreSQL (`keycloak-postgres`), which Keycloak then reaches with
+`sslmode=verify-full`. With
 `ZQNT_INTERNAL_TLS=true` a core service connects to PostgreSQL with `sslmode=verify-full` on both
 of its pools (the reactive one and Flyway's) and to Redis on its TLS port with `rediss://`, each
 time checking the server's certificate against the CA **and** the server's name, so that nothing
@@ -96,7 +100,11 @@ TLS port `grpcs` to the Services and NetworkPolicies, and moves the gRPC ingress
 ingress to the services' TLS listeners. The chart's own PostgreSQL (`postgres-v2`) and Redis
 (`redis-v2`) get a certificate each and serve TLS: PostgreSQL with `ssl=on` on its usual port,
 Redis on `internalTls.redis.port` (6380) next to its plaintext port; the core services connect
-that way, and the stores restart once for it. Nothing else changes: the plaintext ports stay for
+that way, and the stores restart once for it. Keycloak's database (`keycloak-postgres`, with
+`keycloak.database.deployInCluster`) gets a certificate as well and Keycloak connects to it with
+`sslmode=verify-full`; `internalTls.postgres.enabled: false` leaves both databases as they are.
+The agent service (`agentService.enabled`) gets its own certificate too, see
+[Workloads outside core](#workloads-outside-core). Nothing else changes: the plaintext ports stay for
 the probes and for callers outside core.
 
 The workloads outside core — the edge adapters (DJI, AI, SAPIENT, ONVIF), the simulator, the
@@ -106,9 +114,10 @@ pointed at the TLS listeners: see [Workloads outside core](#workloads-outside-co
 must carry the change (the 3.1 line of the adapters, simulator, Integration Hub and console);
 switch `internalTls.enabled` on together with them, not before.
 
-A renewed store certificate is read at the next restart of `postgres-v2` / `redis-v2`
-(`kubectl rollout restart deployment/postgres-v2 -n <namespace>`); the core services reload theirs
-on their own.
+A renewed store certificate is read at the next restart of `postgres-v2` / `redis-v2` /
+`keycloak-postgres` (`kubectl rollout restart deployment/postgres-v2 -n <namespace>`); the core
+services and the agent service reload theirs on their own. Switching `internalTls.require`
+restarts both databases once, so that they read their new access rules.
 
 With edge-link enabled, `services.edgeLink.tls.port` must equal `internalTls.port` (both `8443` by
 default): edge-link has one TLS listener for nodes and the core, with both certificates on it and
@@ -163,6 +172,20 @@ and the client SDKs read them too for a client inside the installation.
 The Edge SDKs keep plaintext as the default, so an adapter on an older SDK keeps working until the
 [final step](#the-final-step-refusing-plaintext); from then on it is refused.
 
+The **agent service** (the AI assistant) reads the same two variables and additionally serves its
+own gRPC API, which admin-console and mission-autonomy call, over TLS:
+
+| Variable | Meaning |
+| --- | --- |
+| `ZQNT_INTERNAL_TLS_PORT` | its TLS port, default `8443`, next to its plaintext port (`AGENT_SERVICE_PORT`, `8020`) |
+| `ZQNT_INTERNAL_TLS_CERT`, `ZQNT_INTERNAL_TLS_KEY` | its certificate and key, default `tls.crt` / `tls.key` in `/etc/zqnt/internal-tls`; a renewed certificate is used from the next connection on, without a restart |
+| `ZQNT_INTERNAL_TLS_REQUIRE=true` | closes its plaintext port |
+
+It calls admin-console on its TLS port (`ADMIN_CONSOLE_SERVICE_PORT=8443`) with its agent
+credential and asks the callers for no client certificate. The Helm chart sets all of it and adds
+`agent-service` to the services the core dials over TLS (`ZQNT_INTERNAL_TLS_CLIENTS`); a missing
+or unreadable CA, certificate or key stops it at start and names the variable.
+
 ## The final step: refusing plaintext
 
 `ZQNT_INTERNAL_TLS_REQUIRE=true` (Helm: `internalTls.require: true`; Compose: in `.env.customer`)
@@ -181,15 +204,15 @@ The order that keeps the installation working at every step:
    add the overlay). The core services serve TLS next to their plaintext ports and call each other
    over mutual TLS; the workloads outside core move to the TLS listeners; the plaintext ports
    stay open. Check the log lines and `pg_stat_ssl` / `CLIENT LIST` below: nothing of yours should
-   still appear on a plaintext port, apart from the health probes, the metrics scrape and the agent
-   service (see [What is not covered yet](#what-is-not-covered-yet)).
+   still appear on a plaintext port, apart from the health probes and the metrics scrape.
 3. **Move what is still on plaintext**: an edge adapter of your own gets the two variables and
    the CA file; a client of your own inside the installation the same, or stays on the public
    gRPC ingress, which is TLS already.
 4. **Refuse plaintext**: `internalTls.require: true` (Compose: the three `.env.customer`
    settings). From now on a plaintext gRPC call is answered with `UNAUTHENTICATED`, Redis's
-   plaintext port is closed and PostgreSQL rejects a plaintext session; the health probes keep
-   their plaintext HTTP port, which serves no API.
+   plaintext port is closed, PostgreSQL (and on Helm Keycloak's database) rejects a plaintext
+   session and the agent service closes its plaintext port; the core services' health probes keep
+   their plaintext HTTP port, which serves no gRPC API.
 
 Until step 4 an installation with internal TLS on already encrypts every call between the core
 services, the ingresses, the console API, the database and the cache, and from the edge
@@ -230,21 +253,38 @@ pg_stat_activity using (pid) where client_addr is not null` lists every session 
 shows the services', adapters' and simulator's connections while the plaintext port only has those
 of the workloads that have not moved yet.
 
+The agent service logs `agent service listening on :8020, :8443 (TLS)` (only `:8443 (TLS)` with
+`require`), `admin-console at …:8443 reachable` and the key set on `https://…`. Keycloak's
+database: the same `pg_stat_ssl` query run in `keycloak-postgres` lists Keycloak's sessions with
+`ssl = t`.
+
 For a workload outside core: it starts without a certificate error and its telemetry keeps
 arriving; an adapter with `ZQNT_INTERNAL_TLS=true` but no CA file refuses to start and names
 `ZQNT_INTERNAL_TLS_CA`. From its pod, `openssl s_client -connect connector-service:8443 -CAfile
 /etc/zqnt/internal-tls/ca.crt </dev/null` shows `Verify return code: 0 (ok)`.
 
+## What it costs
+
+Measured on a single-node Kubernetes installation, inside the cluster, plaintext against TLS on
+the same servers (short runs at saturation, so an upper bound per call):
+
+| Hop | Plaintext | TLS |
+| --- | --- | --- |
+| gRPC between services, persistent channel | p50 2.0–2.6 ms, p95 6.5 ms | p50 2.2–2.7 ms, p95 7.3–8.8 ms |
+| HTTPS to admin-console, keep-alive | p50 1.2 ms, p95 2.2 ms | p50 2.0 ms, p95 2.7 ms |
+| PostgreSQL query (`SELECT 1`) | 0.37 ms | 0.51 ms |
+| New PostgreSQL connection (password + handshake) | 124 ms | 137 ms |
+| Redis `GET` / `PING` | p50 0.13–0.14 ms | p50 0.17–0.23 ms |
+
+In practice: about 0.15 ms more per database query, under 0.1 ms per cache call and up to about
+1 ms at the tail of a call between services. The services keep their connections open, so the
+handshake is paid once per connection, not per call.
+
 ## What is not covered yet
 
-- **The agent service.** It still calls admin-console over plaintext gRPC and is the one
-  workload the final step would cut off; it moves in its own change.
 - **Commands to the adapters.** The platform dials an adapter's own gRPC port (its
   `EdgeAdapterService`) over plaintext; every command carries a signed, short-lived service token
   the adapter verifies, but the connection is not encrypted yet. The Integration Hub's bridge port
   is the same case.
-- **Keycloak's own database on Kubernetes.** The chart's Keycloak keeps its separate PostgreSQL
-  (`keycloak-postgres`) in plaintext; on Compose, where Keycloak shares the platform's PostgreSQL,
-  its connection is already verified against the CA.
 - **Metrics.** The metrics endpoint stays plaintext for Prometheus, on the management port that
   serves nothing else.
