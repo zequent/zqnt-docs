@@ -35,7 +35,7 @@ neither read nor tamper with telemetry, commands or service tokens.
 | AI assistant (agent service) → admin-console (gRPC, key set) | agent credential per call, plaintext | TLS to admin-console's certificate, then the agent credential |
 | admin-console, mission-autonomy → AI assistant (chat turns, AI nodes) | service token per call, plaintext | TLS to the agent service's own certificate, then the service token |
 | Keycloak → its database (`keycloak-postgres`) | password, plaintext | TLS to the database's certificate (`sslmode=verify-full`), then the password |
-| Core services → edge adapters (commands) | signed service token per call, plaintext | unchanged (not covered yet) |
+| Core services → edge adapters, simulator, Integration Hub bridges (commands) | signed service token per call, plaintext | **mutual TLS** to the adapter's own certificate, then the service token |
 
 Every core service keeps its plaintext port for the health probes and, until the
 [final step](#the-final-step-refusing-plaintext), for callers that have not moved to TLS yet.
@@ -107,10 +107,11 @@ The agent service (`agentService.enabled`) gets its own certificate too, see
 [Workloads outside core](#workloads-outside-core). Nothing else changes: the plaintext ports stay for
 the probes and for callers outside core.
 
-The workloads outside core — the edge adapters (DJI, AI, SAPIENT, ONVIF), the simulator, the
-Integration Hub, the console and the media server — get the CA certificate alone, the `ca.crt`
-item of the CA Secret (`internalTls.ca`), mounted at `/etc/zqnt/internal-tls/ca.crt`, and are
-pointed at the TLS listeners: see [Workloads outside core](#workloads-outside-core). Their images
+The console and the media server get the CA certificate alone, the `ca.crt` item of the CA Secret
+(`internalTls.ca`), mounted at `/etc/zqnt/internal-tls/ca.crt`; the edge adapters (DJI, AI,
+SAPIENT, ONVIF), the simulator and the Integration Hub get a server certificate of their own next
+to it for the commands the core sends them. All of them are pointed at the TLS listeners: see
+[Workloads outside core](#workloads-outside-core). Their images
 must carry the change (the 3.1 line of the adapters, simulator, Integration Hub and console);
 switch `internalTls.enabled` on together with them, not before.
 
@@ -186,11 +187,48 @@ credential and asks the callers for no client certificate. The Helm chart sets a
 `agent-service` to the services the core dials over TLS (`ZQNT_INTERNAL_TLS_CLIENTS`); a missing
 or unreadable CA, certificate or key stops it at start and names the variable.
 
+### Commands to the adapters
+
+The core sends commands by dialling the gRPC endpoint an adapter registered (its
+`EdgeAdapterService`); remote-control and mission-autonomy do that. An adapter with a certificate
+of its own takes these commands over mutual TLS:
+
+| Variable | Meaning |
+| --- | --- |
+| `ZQNT_INTERNAL_TLS_CERT`, `ZQNT_INTERNAL_TLS_KEY` | its certificate and key (PEM, PKCS#8), issued by the installation's CA for the host name the core dials; setting the certificate is what switches the TLS port on. Without it the adapter takes commands over plaintext, as before |
+| `ZQNT_INTERNAL_TLS_PORT` | its TLS port, default `8443`, next to its plaintext gRPC port |
+| `ZQNT_INTERNAL_TLS_REQUIRE=true` | closes its plaintext gRPC port |
+
+The adapter registers its endpoint as `grpcs://<host>:<TLS port>` and asks every caller for a
+client certificate from the installation's CA (`ZQNT_INTERNAL_TLS_CA`): only a core service gets
+through. The core checks the adapter's certificate against the CA and the host name, presents its
+own and still sends the signed service token with every command. The certificate needs server
+authentication only. The chart's adapters, the simulator and the Integration Hub pick up a renewed
+one without a restart; an adapter of your own on a plain grpc-java server built with the Java SDK's
+`InternalTlsServer` reads it at start, so restart it after a renewal. A missing or unreadable
+certificate, key or CA stops the adapter at start and names the variable. This works the same in
+the Java, Python and Go Edge SDKs; the DJI adapter, the AI, SAPIENT, ONVIF, MAVLink, Betaflight and
+RNS adapters, the simulator and the Integration Hub's bridges carry it.
+
+The Helm chart issues the certificate (Secret `<service>-internal-tls`, named after the adapter's
+Service), mounts it and sets the variables for every adapter it runs (DJI, AI, SAPIENT, ONVIF, the
+simulator, the Integration Hub); the Compose overlay does it for the simulator, and
+`make-certs.sh` writes its certificate to `internal-tls/simulator/`. An adapter you run elsewhere
+needs a certificate from the installation's CA naming the host it registers, issued for
+server authentication (with openssl as in `make-certs.sh`, `extendedKeyUsage = serverAuth`), or
+OpenBao's PKI engine.
+
+Roll out the core first: an older core cannot dial a `grpcs://` endpoint.
+
 ## The final step: refusing plaintext
 
 `ZQNT_INTERNAL_TLS_REQUIRE=true` (Helm: `internalTls.require: true`; Compose: in `.env.customer`)
 closes the door: a gRPC call that arrives over plaintext is refused before its credential is read,
-and a platform service token is accepted only together with the caller's client certificate. On
+a platform service token is accepted only together with the caller's client certificate, and the
+core sends commands only to adapters that registered a `grpcs://` endpoint; the chart's adapters
+close their plaintext gRPC port. An adapter of your own that does not serve TLS yet is then out
+of reach, unless `ZQNT_INTERNAL_TLS_REQUIRE_ADAPTERS=false` (Helm: `internalTls.requireAdapters:
+false`) keeps plaintext commands for it. On
 Helm the same switch closes Redis's plaintext port and makes PostgreSQL reject a session without
 TLS; on Compose set `ZQNT_REDIS_PLAINTEXT_PORT=0` and `ZQNT_POSTGRES_PLAINTEXT=reject` in
 `.env.customer` alongside it.
@@ -259,7 +297,12 @@ database: the same `pg_stat_ssl` query run in `keycloak-postgres` lists Keycloak
 `ssl = t`.
 
 For a workload outside core: it starts without a certificate error and its telemetry keeps
-arriving; an adapter with `ZQNT_INTERNAL_TLS=true` but no CA file refuses to start and names
+arriving; an adapter with its own certificate registers `grpcs://` (`redis-cli GET
+zqnt:edge-endpoints:<VENDOR>`), and `openssl s_client -connect <adapter>:8443 -CAfile
+/etc/zqnt/internal-tls/ca.crt </dev/null` shows `Verify return code: 0 (ok)` and a request for a
+client certificate. With `require` on, a command to an adapter that registered a plaintext
+endpoint fails with `registered a plaintext endpoint; this installation sends commands to adapters
+over TLS only`; an adapter with `ZQNT_INTERNAL_TLS=true` but no CA file refuses to start and names
 `ZQNT_INTERNAL_TLS_CA`. From its pod, `openssl s_client -connect connector-service:8443 -CAfile
 /etc/zqnt/internal-tls/ca.crt </dev/null` shows `Verify return code: 0 (ok)`.
 
@@ -282,9 +325,7 @@ handshake is paid once per connection, not per call.
 
 ## What is not covered yet
 
-- **Commands to the adapters.** The platform dials an adapter's own gRPC port (its
-  `EdgeAdapterService`) over plaintext; every command carries a signed, short-lived service token
-  the adapter verifies, but the connection is not encrypted yet. The Integration Hub's bridge port
-  is the same case.
+- **The simulator's fleet controls.** admin-console reaches the simulator's control port (`9191`,
+  adding and removing simulated devices) over plaintext with the operator's token.
 - **Metrics.** The metrics endpoint stays plaintext for Prometheus, on the management port that
   serves nothing else.
