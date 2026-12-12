@@ -6,6 +6,9 @@ the installation the services talk to each other over the cluster or Compose net
 TLS** encrypts that traffic too and authenticates both ends, so that a party inside the network can
 neither read nor tamper with telemetry, commands or service tokens.
 
+How this and the platform's other security controls map to IEC 62443-4-2, with the gaps, is in
+[IEC 62443-4-2 self-assessment](iec-62443-4-2.md).
+
 - [What internal TLS covers](#what-internal-tls-covers)
 - [How it works](#how-it-works)
 - [PostgreSQL and Redis](#postgresql-and-redis)
