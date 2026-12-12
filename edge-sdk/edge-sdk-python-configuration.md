@@ -84,9 +84,11 @@ logging.getLogger("edge_sdk").setLevel(logging.DEBUG)
 
 **Authentication** is built in, in both directions — see [Credentials and pairing](#credentials-and-pairing).
 
-**TLS is not supported.** The SDK's clients always open plaintext gRPC channels to the platform. If your
-deployment requires TLS between the adapter and the platform, terminate it at a sidecar/proxy in front
-of the platform services instead.
+**TLS** follows the installation's internal TLS: `ZQNT_INTERNAL_TLS=true` with the CA file
+(`ZQNT_INTERNAL_TLS_CA`) moves the channels to the platform onto TLS, and a certificate of the
+adapter's own (`ZQNT_INTERNAL_TLS_CERT`, `ZQNT_INTERNAL_TLS_KEY`, port `ZQNT_INTERNAL_TLS_PORT`)
+makes `EdgeServer` take the platform's commands over mutual TLS. See
+[Securing an installation](../admin/securing-an-installation.md#commands-to-the-adapters).
 
 ---
 

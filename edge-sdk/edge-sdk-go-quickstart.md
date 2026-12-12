@@ -142,8 +142,11 @@ proxying all three services onto one address; leaving them unset is easy to miss
 silently for whichever two services `backendAddr` doesn't happen to reach, rather than erroring at
 startup.
 
-The connections to the platform use plaintext gRPC; there is no option for TLS. If your deployment
-requires it, terminate TLS at a proxy in front of the platform services.
+The connections to the platform, and the commands the platform sends the adapter, use plaintext
+gRPC unless the installation runs internal TLS: then `ZQNT_INTERNAL_TLS=true` and the CA file move
+the connections to the platform onto TLS, and a certificate of the adapter's own
+(`ZQNT_INTERNAL_TLS_CERT`, `ZQNT_INTERNAL_TLS_KEY`) makes it take commands over mutual TLS. See
+[Securing an installation](../admin/securing-an-installation.md#commands-to-the-adapters).
 
 ## Graceful shutdown
 
