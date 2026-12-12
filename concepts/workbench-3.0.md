@@ -5,18 +5,16 @@ assets at a glance, the alarms to react to, the work that is running, and the wo
 it. The **Console** stays the place where an installation is set up and run: organizations, assets,
 Applications and Skills, adapters, configuration.
 
-This page describes a preview; details can change until 3.0 is released.
-
 ## Who lands where
 
 After signing in, a person lands where their role works:
 
 | Role | Lands in |
 | --- | --- |
-| System administrator (Zequent staff, or whoever runs the installation) | the Console |
-| Organization administrator, operator, approver, viewer, and anyone with only custom roles | the Workbench |
+| System administrator (Zequent staff, or whoever runs the installation) and organization administrator | the Console |
+| Operator, approver, viewer, and anyone with only custom roles | the Workbench |
 
-A system administrator opens the Workbench from the Console's **Workbench** link. What a person may
+Administrators open any workbench from the Console's **Workbench** link. What a person may
 do follows their roles, not the place they work in.
 
 ## Workbenches and who sees them
