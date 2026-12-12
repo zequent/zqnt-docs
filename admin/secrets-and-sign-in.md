@@ -176,6 +176,33 @@ Passwords are Keycloak's alone. People change theirs in Keycloak's account conso
 admin console (**Users → `<user>` → Credentials → Reset password**). The *Forgot password?* link on
 the sign-in page works once Keycloak can send email (**Realm settings → Email**).
 
+### Second factor
+
+With the Helm chart, signing in with a password asks for a one-time code from an authenticator app
+(TOTP: Microsoft Authenticator, Google Authenticator, FreeOTP, 1Password, ...). The chart value
+`keycloak.secondFactor.required` switches it (`true` by default, also for an existing installation
+that upgrades without setting it); `false` asks only people who have set one up. People who sign
+in through their organization's identity provider (see below) are not asked: their provider
+decides. Service accounts and the automation accounts of organizations do not sign in through this
+page and are not affected.
+
+**Setting it up.** At the first sign-in after it is switched on, Keycloak shows a QR code after the
+password. Scan it with the app, type the six-digit code it shows and, optionally, a device name.
+From then on every sign-in asks for the current code.
+
+**A new phone, or the app is gone.** With the old phone still at hand: in the account console
+(`https://<keycloak>/realms/zequent/account`) → **Account security → Signing in**, set up the new
+app, then delete the old one. Without it, ask an administrator.
+
+**Resetting it as an administrator.** In the Keycloak admin console (with the Helm chart reachable
+by `kubectl port-forward svc/keycloak 8080` unless `keycloak.ingress.exposeAdmin` is on): **Users →
+`<user>` → Credentials**, delete the `otp` credential. The person sets up a new app at the next
+sign-in. To force a new setup without deleting the old one first, add **Configure OTP** under
+**Users → `<user>` → Details → Required user actions**. Both changes are kept in the audit trail.
+
+**Docker Compose** does not switch it on. In the Keycloak admin console: **Authentication →
+browser**, set **Browser - Conditional 2FA** and its **OTP Form** to *Required*.
+
 ### The first system admin
 
 On a new installation the platform creates one system admin, the address in
