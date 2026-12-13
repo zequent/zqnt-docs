@@ -247,6 +247,66 @@ start: create a permanent administrator in Keycloak and delete the temporary one
 `--profile openbao`, `openbao-init` also writes `KEYCLOAK_ADMIN_CONSOLE_CLIENT_SECRET` to
 `platform/admin-console/keycloak` once.
 
+### Sign-in and account audit
+
+Everything Keycloak records about sign-ins and accounts goes into the platform's sign-in audit trail
+(`schema_zequent.auth_audit_events`, see [The audit log](iec-62443-4-2.md#the-audit-log)):
+
+| Keycloak records | `event_type` |
+| --- | --- |
+| a sign-in, also through an organization's identity provider | `LOGIN_SUCCESS` |
+| a failed sign-in (also for an unknown e-mail address), a failed identity-provider sign-in | `LOGIN_FAILURE` |
+| a sign-out | `LOGOUT` |
+| a password changed or reset | `PASSWORD_RESET` |
+| a second factor or another credential set up or removed, a profile or e-mail change | `USER_UPDATED` |
+| a lockout after too many failed sign-ins (temporary or permanent) | `USER_DISABLED` |
+| an account deleted | `USER_DELETED` |
+| a change an administrator makes in the Keycloak admin console | `USER_CREATED`, `USER_DELETED`, `USER_UPDATED`, `PASSWORD_RESET`, `SESSIONS_REVOKED` or `USER_ROLES_CHANGED`, with the detail "In Keycloak by *administrator*: …" |
+
+admin-console reads Keycloak's event store every 30 seconds (`ZQNT_AUTH_KEYCLOAK_AUDIT_INTERVAL`) on
+one replica at a time, and stores each event once, however often it is read. Only named fields are
+copied (type, time, account, e-mail, client, identity provider, credential type, error, source IP);
+token and session ids stay in Keycloak. Changes the platform itself makes in Keycloak are not copied:
+the console already records those with the person who made them. If the import stops, it catches up
+from where it was, as long as Keycloak still keeps the events; after losing its position it reads
+`ZQNT_AUTH_KEYCLOAK_AUDIT_LOOKBACK` (default `P30D`) back.
+
+Two things must be in place:
+
+- the realm saves its **user events** and **admin events**. Without them the trail stays empty;
+  nothing warns about it;
+- admin-console's service account (`service-account-zqnt-admin-console`) holds the role
+  **`view-events`** of the client `realm-management`. Without it admin-console logs, every 30 seconds,
+  `Importing Keycloak audit events failed: the client zqnt-admin-console needs the realm-management role view-events`.
+
+**Helm chart.** The chart's realm job sets both on every install and upgrade. Keycloak keeps the
+events for `keycloak.events.expirationSeconds` (default `2592000`, 30 days); the copies in the
+platform's trail stay.
+
+**Docker Compose.** The realm the compose file imports does not switch events on, and an import never
+changes a realm that already exists. Do this once in the Keycloak admin console (realm `zequent`):
+
+1. **Realm settings → Events → User events settings**: switch **Save events** on, set an
+   **Expiration** (for example 30 days), and under **Event types** keep at least `LOGIN`,
+   `LOGIN_ERROR`, `IDENTITY_PROVIDER_LOGIN_ERROR`, `LOGOUT`, `UPDATE_PASSWORD`, `RESET_PASSWORD`,
+   `UPDATE_CREDENTIAL`, `REMOVE_CREDENTIAL`, `UPDATE_PROFILE`, `UPDATE_EMAIL`, `DELETE_ACCOUNT`,
+   `USER_DISABLED_BY_PERMANENT_LOCKOUT` and `USER_DISABLED_BY_TEMPORARY_LOCKOUT`. Save.
+2. **Realm settings → Events → Admin events settings**: switch **Save events** on (leave **Include
+   representation** off). Save.
+3. **Clients → `zqnt-admin-console` → Service account roles → Assign role**: filter by clients, pick
+   `realm-management` `view-events`, **Assign**.
+
+Events are saved from then on; within a minute they are in the trail. To check, sign in once and
+look:
+
+```sql
+SELECT event_type, email, source_ip, detail, created_at
+FROM schema_zequent.auth_audit_events
+ORDER BY created_at DESC LIMIT 20;
+```
+
+The sign-in shows up as `LOGIN_SUCCESS` with the detail `Keycloak LOGIN via zqnt-console`.
+
 ## Development keys are refused
 
 The platform's source and its published images contain keys and secrets for local development.

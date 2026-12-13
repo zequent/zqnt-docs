@@ -122,6 +122,7 @@ platform never adds them to its own safe return home.
 | `flight.auto-takeoff.enabled` | `false` | Take off before the run. | Per run; asset, theatre, organization, global |
 | `flight.auto-takeoff.package-id` | `zqnt.system.flight-preparation` | Application that provides the auto-takeoff Skill. | Per run |
 | `flight.auto-takeoff.capability-id` | `auto-takeoff` | Skill that performs the automatic takeoff. | Per run |
+| `flight.auto-takeoff.when-grounded` | `true` | 3.0: a fly-to, follow or patrol asked of a drone that is on the ground takes it off first. See [Take-off from the dock](#take-off-from-the-dock-30). | Per run; asset, theatre, organization, global |
 | `agent.human-approval.enabled` | `false` | Ask a person to approve before the run starts. | Per run; asset, theatre, organization, global |
 | `agent.human-approval.package-id` | `zqnt.system.flight-preparation` | Application that provides the approval Skill. | Per run |
 | `agent.human-approval.capability-id` | `agent-approval` | Skill that asks for the approval. | Per run |
@@ -158,6 +159,39 @@ What the built-in steps do:
 node before its high-risk commands, or `agent.human-approval.enabled` must also be on (that inserts the
 approval step). A command an operator sends directly from Remote Control is not affected: the operator
 is already deciding. The platform's own safety return is never held up by it.
+
+### Take-off from the dock (3.0)
+
+On 3.0 a drone that waits on its dock does not need a run that starts with a takeoff. With
+`flight.auto-takeoff.when-grounded` on (the default), a run that flies the drone somewhere
+(`navigation.go_to`, `navigation.follow_track` or `navigation.patrol`) and has no takeoff of its own
+gets one as its first step when the drone is known to be on the ground:
+
+1. the preflight check, when `preflight.enabled` is on;
+2. the takeoff, to the height of the run's first fly-to, follow or patrol (else the default 40 m
+   above the takeoff point);
+3. then the run as it was drawn.
+
+This holds for every run, whoever starts it: the console, Remote Control, the API, a schedule, a
+trigger or the AI assistant. A run that already contains `flight.takeoff`, a camera, gimbal or dock
+command, and a run on a drone that is in the air or whose state is not known (no telemetry in the
+last 30 seconds, or none that says where it is) are left as they are. `flight.auto-takeoff.enabled`
+still puts a takeoff in front of every run in its scope; where it is on, this setting changes nothing.
+
+Switched off, a fly-to, follow or patrol on a drone that is on the ground is refused as *not
+airborne*.
+
+The setting is listed under **Manage → Follow & Relief Settings** (group *execution*), for the
+organization or one site; it is a Technical Config key as well, so an entry for one asset also works.
+It is safety-relevant: a per-run override needs an organization admin or a system admin (see
+[Safety-relevant keys](#safety-relevant-keys)).
+
+When the AI assistant asks a person to approve a move, its approval card says "A drone that is on the
+ground takes off first." whenever this will happen.
+
+**Example.** One site whose drones must never take off on their own: open **Manage → Follow & Relief
+Settings**, choose the site under **Values for** and switch **Take off first when the drone is on the
+ground** off. Runs at that site then need a takeoff step of their own.
 
 ### Launch limits
 
